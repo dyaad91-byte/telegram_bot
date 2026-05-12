@@ -1,0 +1,154 @@
+import os
+import requests
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+
+TOKEN = os.getenv("8661162229:AAFw_pB786lJL8qFje_6LNmC0LEARWqOuO0")
+API_KEY = os.getenv("ab475fed628db76f2097efaf9762d63f")
+
+headers = {"x-apisports-key": API_KEY}
+
+# 🌍 فرق عربية
+teams = {
+    "ريال مدريد": "Real Madrid",
+    "برشلونة": "Barcelona",
+    "مانشستر سيتي": "Manchester City",
+    "أرسنال": "Arsenal",
+    "تشيلسي": "Chelsea",
+    "ليفربول": "Liverpool",
+    "بايرن ميونخ": "Bayern Munich",
+    "باريس سان جيرمان": "Paris Saint Germain",
+}
+
+# 📊 آخر مباريات
+def last_matches(team):
+    url = f"https://v3.football.api-sports.io/fixtures?team={team}&last=5"
+    return requests.get(url, headers=headers).json()
+
+# 🧠 حساب تقييم الفريق
+def rating(data):
+    wins = 0
+    goals_for = 0
+    goals_against = 0
+
+    for m in data["response"]:
+        home = m["teams"]["home"]
+        away = m["teams"]["away"]
+
+        if home["winner"] or away["winner"]:
+            wins += 1
+
+        goals_for += m["goals"]["home"] + m["goals"]["away"]
+        goals_against += 1
+
+    score = (wins * 3) + (goals_for * 0.5) - (goals_against * 0.3)
+    return score, goals_for
+
+# 🎯 تحليل متقدم
+def analyze(team1, team2):
+    t1 = last_matches(team1)
+    t2 = last_matches(team2)
+
+    if not t1["response"] or not t2["response"]:
+        return "❌ لا توجد بيانات كافية"
+
+    r1, g1 = rating(t1)
+    r2, g2 = rating(t2)
+
+    result = f"📊 تحليل احترافي\n{team1} vs {team2}\n\n"
+
+    # 🏆 الفائز
+    if r1 > r2:
+        result += f"🏆 الأقرب للفوز: {team1}\n"
+    elif r2 > r1:
+        result += f"🏆 الأقرب للفوز: {team2}\n"
+    else:
+        result += "🤝 مباراة متوازنة\n"
+
+    # ⚽ أهداف
+    avg = (g1 + g2) / 10
+    if avg > 2.5:
+        result += "🔥 Over 2.5 Goals\n"
+    else:
+        result += "⚽ Under 2.5 Goals\n"
+
+    # 🎯 BTTS
+    if g1 > 6 and g2 > 6:
+        result += "🎯 BTTS YES\n"
+
+    # 🔐 نسبة الثقة
+    confidence = min(95, max(55, int((r1 + r2) * 5)))
+    result += f"\n📈 Confidence: {confidence}%"
+
+    # ⚠️ مستوى الخطورة
+    diff = abs(r1 - r2)
+
+    if diff < 5:
+        result += "\n🟡 Match Difficulty: Medium"
+    elif diff < 10:
+        result += "\n🔴 Match Difficulty: Hard"
+    else:
+        result += "\n🔵 Match Difficulty: Easy"
+
+    return result
+
+# 📅 أفضل مباريات اليوم (مبسطة)
+def today():
+    url = "https://v3.football.api-sports.io/fixtures?date=2026-05-12"
+    data = requests.get(url, headers=headers).json()
+
+    text = "📅 أفضل مباريات اليوم:\n\n"
+
+    count = 0
+    for m in data["response"]:
+        home = m["teams"]["home"]["name"]
+        away = m["teams"]["away"]["name"]
+
+        text += f"⚽ {home} vs {away}\n"
+        count += 1
+
+        if count == 5:
+            break
+
+    return text
+
+# ▶️ start
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "⚽ أرسل مباراة بالعربية\n"
+        "أو استخدم /today"
+    )
+
+# 📅 أمر اليوم
+async def today_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(today())
+
+# 📩 تحليل
+async def handle(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text
+
+    if "ضد" not in text:
+        await update.message.reply_text("اكتب: فريق ضد فريق")
+        return
+
+    t1, t2 = text.split("ضد")
+
+    t1 = teams.get(t1.strip())
+    t2 = teams.get(t2.strip())
+
+    if not t1 or not t2:
+        await update.message.reply_text("❌ فريق غير معروف")
+        return
+
+    result = analyze(t1, t2)
+    await update.message.reply_text(result)
+
+# 🚀 تشغيل
+app = Application.builder().token(TOKEN).build()
+
+app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("today", today_cmd))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle))
+
+print("PRO BOT RUNNING...")
+app.run_polling()
